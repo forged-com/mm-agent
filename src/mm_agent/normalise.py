@@ -27,7 +27,8 @@ class Normaliser:
     def __init__(self, config: Config) -> None:
         self.orders = config.orders
         self.fills = config.fills
-        self.zone = ZoneInfo(config.source.timezone)
+        self.order_zone = ZoneInfo(config.orders.source.timezone)
+        self.fill_zone = ZoneInfo(config.fills.source.timezone)
 
     def order(self, row: dict[str, Any]) -> Order:
         pick = _picker(row, self.orders, "orders")
@@ -38,8 +39,8 @@ class Normaliser:
             side=_side(*pick("side")),
             price=_decimal(*pick("price")),
             qty=_decimal(*pick("qty")),
-            placed=_millis(*pick("placed"), self.zone),
-            ended=_optional_millis(*pick("ended"), self.zone),
+            placed=_millis(*pick("placed"), self.order_zone),
+            ended=_optional_millis(*pick("ended"), self.order_zone),
             filled=_optional_decimal(*pick("filled")),
             remaining=_optional_decimal(*pick("remaining")),
         )
@@ -50,7 +51,7 @@ class Normaliser:
             venue=_text(*pick("venue")),
             pair=_text(*pick("pair")),
             order=_text(*pick("order")),
-            ts=_millis(*pick("ts"), self.zone),
+            ts=_millis(*pick("ts"), self.fill_zone),
             price=_decimal(*pick("price")),
             qty=_decimal(*pick("qty")),
             side=_side(*pick("side")),

@@ -105,6 +105,7 @@ class Aliases:
 
 @dataclass(frozen=True)
 class Table:
+    source: Source
     query: str
     map: dict[str, str]
 
@@ -113,7 +114,6 @@ class Table:
 class Config:
     mm: str
     control: Control
-    source: Source
     aliases: Aliases
     orders: Table
     fills: Table

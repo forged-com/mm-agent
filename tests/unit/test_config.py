@@ -15,9 +15,9 @@ def test_parses_valid_config(valid_yaml: str) -> None:
     config = parse(valid_yaml)
     assert config.mm == "acme"
     assert config.control.url == "https://mmcp.example.com"
-    assert config.source.kind is SourceKind.SQLITE
-    assert config.source.dsn == "sqlite:///oms.db"
-    assert config.source.timezone == "UTC"
+    assert config.orders.source.kind is SourceKind.SQLITE
+    assert config.orders.source.dsn == "sqlite:///oms.db"
+    assert config.orders.source.timezone == "UTC"
     assert config.aliases.assets == {"ETH": "ETH"}
     assert config.aliases.venues == {"binance": "BINANCE_SPOT"}
     assert config.aliases.pairs == {"ETH/USDT": ("ETHUSDT",)}
@@ -118,7 +118,7 @@ def test_source_every_kind_accepted(valid_yaml: str, kind: str, dsn: str) -> Non
     doc = yaml.safe_load(valid_yaml)
     doc["source"]["kind"] = kind
     doc["source"]["dsn"] = dsn
-    source = parse(dump(doc)).source
+    source = parse(dump(doc)).orders.source
     assert source.kind == SourceKind(kind)
     assert source.dsn == dsn
 
@@ -157,7 +157,7 @@ def test_source_bare_mysql_scheme_names_the_driver(valid_yaml: str) -> None:
 def test_source_timezone_explicit(valid_yaml: str) -> None:
     doc = yaml.safe_load(valid_yaml)
     doc["source"]["timezone"] = "Europe/London"
-    assert parse(dump(doc)).source.timezone == "Europe/London"
+    assert parse(dump(doc)).orders.source.timezone == "Europe/London"
 
 
 @pytest.mark.parametrize("timezone", ["Mars/Olympus", "UTC+1", "", "/etc/passwd"])
@@ -386,4 +386,59 @@ def test_any_driver_suffix_is_accepted_at_config_time(valid_yaml: str, kind: str
     doc = yaml.safe_load(valid_yaml)
     doc["source"]["kind"] = kind
     doc["source"]["dsn"] = dsn
-    assert parse(dump(doc)).source.dsn == dsn
+    assert parse(dump(doc)).orders.source.dsn == dsn
+
+
+def test_table_source_overrides_top_level(valid_yaml: str) -> None:
+    doc = yaml.safe_load(valid_yaml)
+    doc["fills"]["source"] = {"kind": "files", "dsn": "/exports", "timezone": "Europe/Berlin"}
+    config = parse(dump(doc))
+    assert config.orders.source.kind is SourceKind.SQLITE
+    assert config.orders.source.dsn == "sqlite:///oms.db"
+    assert config.fills.source.kind is SourceKind.FILES
+    assert config.fills.source.dsn == "/exports"
+    assert config.fills.source.timezone == "Europe/Berlin"
+
+
+def test_top_level_source_optional_when_both_tables_have_one(valid_yaml: str) -> None:
+    doc = yaml.safe_load(valid_yaml)
+    shared = doc.pop("source")
+    doc["orders"]["source"] = shared
+    doc["fills"]["source"] = {"kind": "postgres", "dsn": "postgresql://readonly@fills-db/oms"}
+    config = parse(dump(doc))
+    assert config.orders.source.dsn == "sqlite:///oms.db"
+    assert config.fills.source.kind is SourceKind.POSTGRES
+
+
+def test_table_without_any_source_is_rejected(valid_yaml: str) -> None:
+    doc = yaml.safe_load(valid_yaml)
+    doc["orders"]["source"] = doc.pop("source")
+    with pytest.raises(ConfigError, match=r"^fills\.source: expected a mapping"):
+        parse(dump(doc))
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        ({"kind": "oracle", "dsn": "x"}, r"^fills\.source\.kind: 'oracle' is not one of"),
+        ({"kind": "postgres", "dsn": "mysql+pymysql://x/y"}, r"^fills\.source\.dsn: scheme 'mysql\+pymysql'"),
+        (
+            {"kind": "sqlite", "dsn": "sqlite:///x", "timezone": "Mars/Base"},
+            r"^fills\.source\.timezone: 'Mars/Base'",
+        ),
+        ({"kind": "sqlite", "dsn": "sqlite:///x", "pool": 3}, r"^fills\.source: unknown keys \['pool'\]"),
+    ],
+)
+def test_table_source_errors_name_the_table(valid_yaml: str, source: dict, message: str) -> None:
+    doc = yaml.safe_load(valid_yaml)
+    doc["fills"]["source"] = source
+    with pytest.raises(ConfigError, match=message):
+        parse(dump(doc))
+
+
+def test_files_glob_error_names_the_table_source(valid_yaml: str) -> None:
+    doc = yaml.safe_load(valid_yaml)
+    doc["fills"]["source"] = {"kind": "files", "dsn": "/exports"}
+    doc["fills"]["query"] = "/exports/fills.csv"
+    with pytest.raises(ConfigError, match=r"must be relative to fills\.source\.dsn$"):
+        parse(dump(doc))

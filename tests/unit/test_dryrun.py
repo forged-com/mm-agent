@@ -191,3 +191,17 @@ def test_dry_run_reports_a_bad_glob_and_fails_the_job(
     assert code == 1
     assert "  orders files: glob 'orders/{date}.csv': unknown placeholder {date}; known are" in out
     assert "unknown placeholder {date}" in out.split("job receipt (not sent):")[1]
+
+
+def test_dry_run_header_shows_each_table_source_when_they_differ(
+    stub: StubControlPlane, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    yaml = YAML.format(url=stub.url, db=database(tmp_path / "oms.db")).replace(
+        "fills:\n  query:", f"fills:\n  source: {{kind: files, dsn: {tmp_path}}}\n  query:"
+    )
+    code, out = dry_run(tmp_path, yaml, "--day", "2026-10-17", monkeypatch=monkeypatch, capsys=capsys)
+    lines = out.splitlines()
+    assert code == 0
+    assert lines[2:4] == ["orders source sqlite, timezone UTC", "fills source files, timezone UTC"]
+    assert "  orders query:" in lines
+    assert any(line.startswith("  fills glob 'select * from fills' matches 0 file(s)") for line in lines)

@@ -9,16 +9,18 @@ EXAMPLES = Path(__file__).parents[2] / "examples"
 
 
 @pytest.mark.parametrize(
-    ("name", "kind"),
+    ("name", "orders", "fills"),
     [
-        ("agent.postgres.yaml", SourceKind.POSTGRES),
-        ("agent.files.yaml", SourceKind.FILES),
-        ("agent.hummingbot.yaml", SourceKind.SQLITE),
+        ("agent.postgres.yaml", SourceKind.POSTGRES, SourceKind.POSTGRES),
+        ("agent.files.yaml", SourceKind.FILES, SourceKind.FILES),
+        ("agent.hummingbot.yaml", SourceKind.SQLITE, SourceKind.SQLITE),
+        ("agent.split.yaml", SourceKind.POSTGRES, SourceKind.FILES),
     ],
 )
-def test_example_parses(name: str, kind: SourceKind) -> None:
+def test_example_parses(name: str, orders: SourceKind, fills: SourceKind) -> None:
     cfg, _ = load(EXAMPLES / name)
-    assert cfg.source.kind is kind
+    assert cfg.orders.source.kind is orders
+    assert cfg.fills.source.kind is fills
     assert cfg.aliases.assets and cfg.aliases.pairs and cfg.aliases.venues
 
 
@@ -27,4 +29,5 @@ def test_every_example_is_covered() -> None:
         "agent.files.yaml",
         "agent.hummingbot.yaml",
         "agent.postgres.yaml",
+        "agent.split.yaml",
     ]
