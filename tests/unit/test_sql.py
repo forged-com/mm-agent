@@ -12,6 +12,7 @@ NOON = 1_792_238_400_000
 HOUR = 3_600_000
 JOB = Job(start=NOON, end=NOON + HOUR, asset="ETH")
 RESOLVED = Resolved(asset="ETH")
+TABLE_SOURCE = Source(kind=SourceKind.SQLITE, dsn="sqlite://", timezone="UTC")
 ORDERS = [
     (1, "BINANCE_SPOT", "ETHUSDT", "2026-10-17 11:59:59", "2026-10-17 11:59:59+00:00"),
     (2, "BINANCE_SPOT", "ETHUSDT", "2026-10-17 12:00:00", "2026-10-17 12:00:00+00:00"),
@@ -28,7 +29,7 @@ UTC_QUERY = "select order_id from orders " + WINDOW.format(column="created_utc",
 
 
 def table(query: str) -> Table:
-    return Table(query=query, map={})
+    return Table(source=TABLE_SOURCE, query=query, map={})
 
 
 @pytest.fixture

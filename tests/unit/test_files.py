@@ -11,6 +11,7 @@ NOON = 1_792_238_400_000
 HOUR = 3_600_000
 JOB = Job(start=NOON, end=NOON + HOUR, asset="ETH")
 RESOLVED = Resolved(asset="ETH")
+TABLE_SOURCE = Source(kind=SourceKind.FILES, dsn=".", timezone="UTC")
 GLOB = "orders/BINANCE_SPOT/{asset}USDT/{from}"
 ROWS = [
     {"order_id": "1", "side": "buy", "price": "10.5"},
@@ -25,7 +26,7 @@ JSONL = "".join(json.dumps(row) + "\n" for row in TYPED_ROWS)
 
 
 def table(query: str) -> Table:
-    return Table(query=query, map={})
+    return Table(source=TABLE_SOURCE, query=query, map={})
 
 
 def source(root: Path, timezone: str = "UTC") -> Source:

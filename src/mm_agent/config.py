@@ -25,19 +25,19 @@ def parse(text: str) -> Config:
     only_keys(top, "agent.yaml", {"mm", "control", "source", "aliases", "orders", "fills"})
     mm = string(top, "mm", "mm")
     control = _control(mapping(top.get("control"), "control"))
-    source = _source(mapping(top.get("source"), "source"))
+    shared = _source(mapping(top["source"], "source"), "source") if "source" in top else None
     aliases = _aliases(mapping(top.get("aliases"), "aliases"))
     orders = _table(
-        mapping(top.get("orders"), "orders"), "orders", field_names(Order), OPTIONAL_ORDER_FIELDS, source.kind
+        mapping(top.get("orders"), "orders"), "orders", field_names(Order), OPTIONAL_ORDER_FIELDS, shared
     )
     fills = _table(
         mapping(top.get("fills"), "fills"),
         "fills",
         field_names(Fill) - DERIVED_FILL_FIELDS,
         frozenset(),
-        source.kind,
+        shared,
     )
-    return Config(mm=mm, control=control, source=source, aliases=aliases, orders=orders, fills=fills)
+    return Config(mm=mm, control=control, aliases=aliases, orders=orders, fills=fills)
 
 
 def _control(node: dict[str, Any]) -> Control:
@@ -50,33 +50,33 @@ def _control(node: dict[str, Any]) -> Control:
     return Control(url=url)
 
 
-def _source(node: dict[str, Any]) -> Source:
-    only_keys(node, "source", {"kind", "dsn", "timezone"})
-    name = string(node, "kind", "source.kind")
+def _source(node: dict[str, Any], path: str) -> Source:
+    only_keys(node, path, {"kind", "dsn", "timezone"})
+    name = string(node, "kind", f"{path}.kind")
     try:
         kind = SourceKind(name)
     except ValueError as e:
-        raise ConfigError(f"source.kind: {name!r} is not one of {[k.value for k in SourceKind]}") from e
-    timezone = string(node, "timezone", "source.timezone") if "timezone" in node else DEFAULT_TIMEZONE
+        raise ConfigError(f"{path}.kind: {name!r} is not one of {[k.value for k in SourceKind]}") from e
+    timezone = string(node, "timezone", f"{path}.timezone") if "timezone" in node else DEFAULT_TIMEZONE
     try:
         ZoneInfo(timezone)
     except (ZoneInfoNotFoundError, ValueError) as e:
-        raise ConfigError(f"source.timezone: {timezone!r} is not an IANA timezone") from e
-    return Source(kind=kind, dsn=_dsn(kind, string(node, "dsn", "source.dsn")), timezone=timezone)
+        raise ConfigError(f"{path}.timezone: {timezone!r} is not an IANA timezone") from e
+    return Source(kind=kind, dsn=_dsn(kind, string(node, "dsn", f"{path}.dsn"), f"{path}.dsn"), timezone=timezone)
 
 
-def _dsn(kind: SourceKind, dsn: str) -> str:
+def _dsn(kind: SourceKind, dsn: str, path: str) -> str:
     if kind is SourceKind.FILES:
         return dsn
     scheme, separator, _ = dsn.partition("://")
     dialect = scheme.partition("+")[0]
     if not separator or dialect not in DSN_DIALECTS[kind]:
         raise ConfigError(
-            f"source.dsn: scheme {scheme!r} does not match kind {kind.value!r}; expected one of {sorted(DSN_DIALECTS[kind])}"
+            f"{path}: scheme {scheme!r} does not match kind {kind.value!r}; expected one of {sorted(DSN_DIALECTS[kind])}"
         )
     if scheme == SourceKind.MYSQL.value:
         raise ConfigError(
-            f"source.dsn: scheme {scheme!r} needs a driver; use {MYSQL_SCHEME}:// (installed by forgd-mm-agent[mysql])"
+            f"{path}: scheme {scheme!r} needs a driver; use {MYSQL_SCHEME}:// (installed by forgd-mm-agent[mysql])"
         )
     return dsn
 
@@ -91,15 +91,20 @@ def _aliases(node: dict[str, Any]) -> Aliases:
 
 
 def _table(
-    node: dict[str, Any], path: str, fields: frozenset[str], optional: frozenset[str], kind: SourceKind
+    node: dict[str, Any], path: str, fields: frozenset[str], optional: frozenset[str], shared: Source | None
 ) -> Table:
-    only_keys(node, path, {"query", "map"})
+    only_keys(node, path, {"source", "query", "map"})
+    if "source" in node or shared is None:
+        origin = f"{path}.source"
+        source = _source(mapping(node.get("source"), origin), origin)
+    else:
+        origin, source = "source", shared
     column_map = string_map(node.get("map"), f"{path}.map")
     if missing := fields - optional - column_map.keys():
         raise ConfigError(f"{path}.map: missing {sorted(missing)}")
     if unknown := column_map.keys() - fields:
         raise ConfigError(f"{path}.map: unknown {sorted(unknown)}; schema fields are {sorted(fields)}")
     query = string(node, "query", f"{path}.query")
-    if kind is SourceKind.FILES and query.startswith("/"):
-        raise ConfigError(f"{path}.query: glob {query!r} must be relative to source.dsn")
-    return Table(query=query, map=column_map)
+    if source.kind is SourceKind.FILES and query.startswith("/"):
+        raise ConfigError(f"{path}.query: glob {query!r} must be relative to {origin}.dsn")
+    return Table(source=source, query=query, map=column_map)

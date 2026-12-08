@@ -97,6 +97,7 @@ fills:
 | `source.kind` | `postgres`, `mysql`, `clickhouse`, `sqlite` or `files`. |
 | `source.dsn` | A SQLAlchemy URL for the SQL kinds, or a directory path for `files`. The scheme must match the kind, see below. |
 | `source.timezone` | IANA zone of naive timestamps in your source. Defaults to `UTC`. Set it if your database stores local time. |
+| `orders.source`, `fills.source` | Optional. A `kind`, `dsn` and `timezone` block for that table alone, replacing the top-level `source` for it. See [Separate sources for orders and fills](#separate-sources-for-orders-and-fills). |
 | `aliases.assets` | Required. Forgd's asset name on the left, the string your query matches on the right. |
 | `aliases.venues` | Forgd's venue name on the left, the string in your rows on the right. Needed only if Forgd narrows a job to a venue. |
 | `aliases.pairs` | Forgd's pair name, `ASSET/QUOTE`, on the left, the string in your rows on the right, or a list of them if venues spell it differently. Needed only if Forgd narrows a job to a quote. |
@@ -104,6 +105,28 @@ fills:
 | `orders.map`, `fills.map` | Forgd's field name on the left, your column on the right. Every schema field must be mapped and nothing else may be, except `filled` and `remaining` on orders, which may be left out. `venue` and `pair` must be columns on every row, because one job can span several of each. |
 
 A job whose asset, venue or pair has no alias fails with that reason in the receipt, and the other jobs carry on. The agent never guesses an asset.
+
+### Separate sources for orders and fills
+
+If your orders and fills live in different places, give either table its own `source` block. It takes the same `kind`, `dsn` and `timezone` keys as the top-level `source` and replaces it for that table only. The kinds may differ, so orders can come from Postgres while fills come from CSV exports.
+
+```yaml
+source:
+  kind: postgres
+  dsn: postgresql://readonly@oms-db/oms
+orders:
+  query: select ... from orders where ...
+  map: {...}
+fills:
+  source:
+    kind: files
+    dsn: /exports
+    timezone: Europe/London
+  query: fills/*/{asset}-*/{from}.csv
+  map: {...}
+```
+
+The top-level `source` may be left out when both tables have their own. A table with neither is rejected at startup. Everything this README says about `source.dsn` and `source.timezone` applies to whichever source a table uses: its query runs against that source, its parameters and globs are bound in that source's timezone, and its naive timestamps are read in that zone. The dry run prints one source line per table when they differ. [`examples/agent.split.yaml`](examples/agent.split.yaml) is a complete example.
 
 ### Source kinds and DSN schemes
 

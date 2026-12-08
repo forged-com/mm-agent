@@ -59,7 +59,11 @@ class Report:
     def header(self, cfg: Config, config_hash: str, label: str, start: int, end: int, count: int) -> None:
         self.line(f"forgd-mm-agent {__version__} {label} for {cfg.mm}")
         self.line(f"config sha256 {config_hash}")
-        self.line(f"source {cfg.source.kind.value}, timezone {cfg.source.timezone}")
+        if cfg.orders.source == cfg.fills.source:
+            self.line(f"source {cfg.orders.source.kind.value}, timezone {cfg.orders.source.timezone}")
+        else:
+            for name, table in (("orders", cfg.orders), ("fills", cfg.fills)):
+                self.line(f"{name} source {table.source.kind.value}, timezone {table.source.timezone}")
         self.line(f"window [{stamp(start)}, {stamp(end)}) = [{start}, {end})")
         self.line(f"{count} job(s): every configured asset, all venues and quotes")
 
@@ -69,26 +73,27 @@ class Report:
         self.line(f"job {job.label}")
         self.line(f"  asset {job.asset} -> {resolved.asset}")
         for name, table in (("orders", cfg.orders), ("fills", cfg.fills)):
-            if cfg.source.kind is SourceKind.FILES:
-                self._glob(cfg, name, table, job, resolved)
+            if table.source.kind is SourceKind.FILES:
+                self._glob(name, table, job, resolved)
             else:
-                self._query(cfg, name, table, job, resolved)
+                self._query(name, table, job, resolved)
 
-    def _query(self, cfg: Config, name: str, table: Table, job: Job, resolved: Resolved) -> None:
+    def _query(self, name: str, table: Table, job: Job, resolved: Resolved) -> None:
         self.line(f"  {name} query:")
         for text in table.query.strip().splitlines():
             self.line(f"    {text}")
-        for key, value in sql.params(cfg.source, job, resolved).items():
-            self.line(f"    :{key} = {bound(value, cfg.source.timezone)}")
+        for key, value in sql.params(table.source, job, resolved).items():
+            self.line(f"    :{key} = {bound(value, table.source.timezone)}")
 
-    def _glob(self, cfg: Config, name: str, table: Table, job: Job, resolved: Resolved) -> None:
+    def _glob(self, name: str, table: Table, job: Job, resolved: Resolved) -> None:
         try:
             globs = list(
                 dict.fromkeys(
-                    files.pattern(cfg.source, table, part, resolved) for part in files.local_days(cfg.source, job)
+                    files.pattern(table.source, table, part, resolved)
+                    for part in files.local_days(table.source, job)
                 )
             )
-            matched = files.files(cfg.source, table, job, resolved)
+            matched = files.files(table.source, table, job, resolved)
         except DriverError as e:
             self.line(f"  {name} files: {e}")
             return

@@ -31,9 +31,12 @@ from mm_agent.types import (
     Config,
     ConfigError,
     ControlError,
+    Fill,
     Job,
+    Order,
     Resolved,
     SourceKind,
+    Table,
 )
 from mm_agent.utils import now_millis
 from mm_agent.window import holds_fill, holds_order, in_target
@@ -234,31 +237,35 @@ def _land(cfg: Config, job: Job, deliver: Callable[[Landed], None], progress: Pr
 
 def fetch(cfg: Config, job: Job, resolved: Resolved, directory: Path) -> tuple[Landed, ...]:
     normaliser = Normaliser(cfg)
-    if cfg.source.kind is SourceKind.FILES:
-        orders = files.rows(cfg.source, cfg.orders, job, resolved)
-        fills = files.rows(cfg.source, cfg.fills, job, resolved)
-        return (
-            *spool(
-                directory,
-                "orders",
-                orders,
-                normaliser.order,
-                lambda order: holds_order(job, order) and in_target(resolved, order),
-            ),
-            *spool(
-                directory,
-                "fills",
-                fills,
-                normaliser.fill,
-                lambda fill: holds_fill(job, fill) and in_target(resolved, fill),
-            ),
-        )
-    orders = sql.rows(cfg.source, cfg.orders, job, resolved)
-    fills = sql.rows(cfg.source, cfg.fills, job, resolved)
-    return (
-        *spool(directory, "orders", orders, normaliser.order, lambda order: in_target(resolved, order)),
-        *spool(directory, "fills", fills, normaliser.fill, lambda fill: in_target(resolved, fill)),
+    orders = spool(
+        directory,
+        "orders",
+        _rows(cfg.orders, job, resolved),
+        normaliser.order,
+        _keeper(cfg.orders, job, resolved, holds_order),
     )
+    fills = spool(
+        directory,
+        "fills",
+        _rows(cfg.fills, job, resolved),
+        normaliser.fill,
+        _keeper(cfg.fills, job, resolved, holds_fill),
+    )
+    return (*orders, *fills)
+
+
+def _rows(table: Table, job: Job, resolved: Resolved) -> Iterator[dict[str, Any]]:
+    if table.source.kind is SourceKind.FILES:
+        return files.rows(table.source, table, job, resolved)
+    return sql.rows(table.source, table, job, resolved)
+
+
+def _keeper[T: (Order, Fill)](
+    table: Table, job: Job, resolved: Resolved, holds: Callable[[Job, T], bool]
+) -> Callable[[T], bool]:
+    if table.source.kind is SourceKind.FILES:
+        return lambda record: holds(job, record) and in_target(resolved, record)
+    return lambda record: in_target(resolved, record)
 
 
 def spool[T](

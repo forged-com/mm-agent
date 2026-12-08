@@ -213,7 +213,9 @@ def test_normalise_error_fails_job_with_no_files(
 
 def test_driver_error_fails_job(stub: StubControlPlane, cfg: Config, control: ControlPlane) -> None:
     broken = parse(
-        YAML.format(url=stub.url, db=cfg.source.dsn.removeprefix("sqlite:///")).replace("from fills", "from nope")
+        YAML.format(url=stub.url, db=cfg.orders.source.dsn.removeprefix("sqlite:///")).replace(
+            "from fills", "from nope"
+        )
     )
     run(broken, control, "abc", None)
     job = receipts(stub)[0].body
@@ -324,6 +326,27 @@ def test_fetch_from_sql_keeps_every_cursor_row(cfg: Config, tmp_path: Path) -> N
     spooled = fetch(cfg, JOB, RESOLVED, tmp_path)
     assert [f.rows for f in spooled] == [2, 2, 2, 2]
     assert [f.name for f in spooled] == ["orders.raw", "orders.mapped", "fills.raw", "fills.mapped"]
+
+
+def test_fetch_mixes_sql_orders_with_files_fills(stub: StubControlPlane, tmp_path: Path) -> None:
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    (exports / "fills.csv").write_text(
+        "order_id,venue,symbol,exec_time,px,qty,side\n"
+        "o1,BINANCE_SPOT,ETHUSDT,2026-10-17T14:59:59,1,1,buy\n"
+        "o2,BINANCE_SPOT,ETHUSDT,2026-10-17T15:00:00,1,1,sell\n"
+    )
+    yaml = YAML.format(url=stub.url, db=database(tmp_path / "oms.db")).replace(
+        "fills:\n  query: select * from fills",
+        f"fills:\n  source: {{kind: files, dsn: {exports}, timezone: Europe/Berlin}}\n  query: fills.csv",
+    )
+    spooled = fetch(parse(yaml), JOB, RESOLVED, tmp_path)
+    assert {f.name: f.rows for f in spooled} == {
+        "orders.raw": 2,
+        "orders.mapped": 2,
+        "fills.raw": 1,
+        "fills.mapped": 1,
+    }
 
 
 MARKETS = [
