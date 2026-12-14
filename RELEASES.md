@@ -60,4 +60,19 @@ If your DSN starts with `mysql://`, change it to `mysql+pymysql://`. Then bump t
 
 ## Published releases
 
-None yet.
+## 1.0.0 (2026-12-14)
+
+Image: `ghcr.io/forged-com/mm-agent:1.0.0`
+Digest: `sha256:fc8538588e026b1ddaa20210868eeb74a17a96c61f041fc9c0b8fc9e393464fd`
+
+### What changed
+
+- First release.
+
+### What you must do
+
+Pin to the digest and pass it in as `FORGD_IMAGE_DIGEST`:
+
+```sh
+docker run ... -e FORGD_IMAGE_DIGEST=sha256:fc8538588e026b1ddaa20210868eeb74a17a96c61f041fc9c0b8fc9e393464fd ghcr.io/forged-com/mm-agent@sha256:fc8538588e026b1ddaa20210868eeb74a17a96c61f041fc9c0b8fc9e393464fd
+```
