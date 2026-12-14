@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Mapped fill row",
-  "description": "One line of fills.mapped.jsonl.gz. id is the sha256 hex of the mapped venue, pair, order, ts, price, qty and side, so the same fill pulled in two windows carries the same id; venue and pair are the market maker's own strings; order references an id on the same venue and pair in the same window's orders.mapped; prices and quantities are decimal strings; ts is UTC epoch milliseconds.",
+  "description": "One line of fills.mapped.jsonl.gz. id is the sha256 hex of the mapped venue, pair, order, ts, price, qty and side, so the same fill pulled in two windows carries the same id; when one pull returns identical fills, the second and later also hash their position in that pull (2, 3, ...), so each keeps its own id; venue and pair are the market maker's own strings; order references an id on the same venue and pair in the same window's orders.mapped; prices and quantities are decimal strings; ts is UTC epoch milliseconds.",
   "type": "object",
   "required": ["id", "venue", "pair", "order", "ts", "price", "qty", "side"],
   "additionalProperties": false,

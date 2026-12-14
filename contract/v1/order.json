@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Mapped order row",
-  "description": "One line of orders.mapped.jsonl.gz. venue and pair are the market maker's own strings. Prices and quantities are decimal strings; timestamps are UTC epoch milliseconds; ended is null while the order is still open at window end; filled and remaining are null when the source does not provide them.",
+  "description": "One line of orders.mapped.jsonl.gz. venue and pair are the market maker's own strings. Prices and quantities are decimal strings; timestamps are UTC epoch milliseconds; ended is null while the order is still open at window end; rows sharing an id on the same venue and pair are versions of one order amended in place, each with its own placed, and a null ended on an earlier version means it lasted until the next; filled and remaining are null when the source does not provide them.",
   "type": "object",
   "required": ["id", "venue", "pair", "side", "price", "qty", "placed", "ended", "filled", "remaining"],
   "additionalProperties": false,

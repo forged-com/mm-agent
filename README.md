@@ -34,7 +34,7 @@ Then it sleeps and goes again. The control plane decides the cadence, the lag, b
 2. Dry run it against a window you know. No token is needed and nothing leaves the machine:
 
    ```sh
-   docker run --rm -v ./agent.yaml:/agent.yaml:ro ghcr.io/forged-com/mm-agent:0.1.0 --dry-run --day 2026-10-17
+   docker run --rm -v ./agent.yaml:/agent.yaml:ro ghcr.io/forged-com/mm-agent:1.0.0 --dry-run --day 2026-10-17
    ```
 
    The report prints the resolved aliases, the exact query with every bound value, counts and hashes per file, the first rows of each file, and the receipts it would have sent.
@@ -44,7 +44,7 @@ Then it sleeps and goes again. The control plane decides the cadence, the lag, b
    docker run -d --restart unless-stopped \
      -e FORGD_AGENT_TOKEN=... \
      -v ./agent.yaml:/agent.yaml:ro \
-     ghcr.io/forged-com/mm-agent:0.1.0
+     ghcr.io/forged-com/mm-agent:1.0.0
    ```
 
 For a `files` source add `-v ./exports:/exports:ro`. For a `sqlite` source mount the database file read-only at the path your DSN names.
@@ -171,7 +171,9 @@ Unlike SQL, the files driver also filters by window: every row from every matche
 
 `ended` is null while the order is still open. `qty` is the quantity the order was placed with; `filled` is the cumulative quantity executed and `remaining` the quantity still resting, both at the time your source reports them. Map them if your source has them, since an order that was partially filled before a window opened cannot be sized correctly without them. If you cannot, leave them out of the map and they are written as null. Everything else is required.
 
-`id` on fills is not mapped. The agent derives it as the SHA-256 of the mapped `venue`, `pair`, `order`, `ts`, `price`, `qty` and `side`, so the same fill pulled in two overlapping windows carries the same id and Forgd can dedupe by it. The mapped file is what Forgd reads; the raw file is kept alongside so a mapping mistake can be fixed without asking you to re-run.
+If your orders change in place, send them as you have them: one row per order, or one row per version with the same `id` and each version's own `placed`, `price` and `qty`. A null `ended` on an earlier version means it lasted until the next version.
+
+`id` on fills is not mapped. The agent derives it as the SHA-256 of the mapped `venue`, `pair`, `order`, `ts`, `price`, `qty` and `side`, so the same fill pulled in two overlapping windows carries the same id and Forgd can dedupe by it. When one pull returns identical fills, for example two trades in the same millisecond at the same price and size, the second and later also hash their position in that pull (2, 3, ...), so each keeps its own id. A source that returns the same fill twice by mistake is therefore counted twice. The mapped file is what Forgd reads; the raw file is kept alongside so a mapping mistake can be fixed without asking you to re-run.
 
 How values are coerced:
 

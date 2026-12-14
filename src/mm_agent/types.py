@@ -1,6 +1,6 @@
 import hashlib
 import json
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from enum import StrEnum
 
 
@@ -56,11 +56,11 @@ class Fill:
     price: str
     qty: str
     side: str
+    n: InitVar[int] = 1
 
-    def __post_init__(self) -> None:
-        content = json.dumps(
-            [self.venue, self.pair, self.order, self.ts, self.price, self.qty, self.side], separators=(",", ":")
-        )
+    def __post_init__(self, n: int) -> None:
+        parts = [self.venue, self.pair, self.order, self.ts, self.price, self.qty, self.side]
+        content = json.dumps(parts if n == 1 else [*parts, n], separators=(",", ":"))
         object.__setattr__(self, "id", hashlib.sha256(content.encode()).hexdigest())
 
 

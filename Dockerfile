@@ -23,6 +23,8 @@ CMD ["sh", "-c", "ruff check . && ruff format --check . && mypy && pytest -q"]
 
 FROM python:3.12-slim
 
+LABEL org.opencontainers.image.source=https://github.com/forged-com/mm-agent
+
 COPY --from=build /opt/mm-agent /opt/mm-agent
 
 ENV PATH="/opt/mm-agent/bin:$PATH" \
