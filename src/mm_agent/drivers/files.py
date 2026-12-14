@@ -2,32 +2,45 @@ import csv
 import gzip
 import json
 from collections.abc import Iterator
+from dataclasses import replace
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import Any, TextIO
 from zoneinfo import ZoneInfo
 
 from mm_agent.constants import CSV_SUFFIX, DATE_FORMAT, FILE_ENCODING, GZIP_SUFFIX, JSONL_SUFFIX
-from mm_agent.types import Asset, DriverError, Job, Source, Table
+from mm_agent.types import DriverError, Job, Resolved, Source, Table
 from mm_agent.utils import instant
 
 
-def rows(source: Source, table: Table, job: Job, asset: Asset) -> Iterator[dict[str, Any]]:
-    for path in files(source, table, job, asset):
+def rows(source: Source, table: Table, job: Job, resolved: Resolved) -> Iterator[dict[str, Any]]:
+    for path in files(source, table, job, resolved):
         yield from _read(path)
 
 
-def files(source: Source, table: Table, job: Job, asset: Asset) -> list[Path]:
+def files(source: Source, table: Table, job: Job, resolved: Resolved) -> list[Path]:
     root = Path(source.dsn)
     if not root.is_dir():
         raise DriverError(f"files root {source.dsn!r} is not a directory")
-    return sorted(path for path in root.glob(pattern(source, table, job, asset)) if path.is_file())
+    globs = dict.fromkeys(pattern(source, table, part, resolved) for part in local_days(source, job))
+    return sorted({path for glob in globs for path in root.glob(glob) if path.is_file()})
 
 
-def pattern(source: Source, table: Table, job: Job, asset: Asset) -> str:
+def local_days(source: Source, job: Job) -> list[Job]:
+    zone = ZoneInfo(source.timezone)
+    parts, start = [], job.start
+    while start < job.end:
+        day = instant(start).astimezone(zone).date() + timedelta(days=1)
+        midnight = int(datetime.combine(day, time(), zone).timestamp() * 1000)
+        parts.append(replace(job, start=start, end=min(job.end, midnight)))
+        start = parts[-1].end
+    return parts
+
+
+def pattern(source: Source, table: Table, job: Job, resolved: Resolved) -> str:
     zone = ZoneInfo(source.timezone)
     placeholders = {
-        "pair": asset.pair,
-        "venue": asset.venue,
+        "asset": resolved.asset,
         "from": instant(job.start).astimezone(zone).strftime(DATE_FORMAT),
         "to": instant(job.end).astimezone(zone).strftime(DATE_FORMAT),
     }

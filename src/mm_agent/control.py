@@ -2,7 +2,8 @@ from typing import Any
 
 import requests
 
-from mm_agent.constants import TIMEOUT_SECONDS
+from mm_agent import __version__
+from mm_agent.constants import LANDING_NAMES, TIMEOUT_SECONDS
 from mm_agent.types import ControlError, Job
 from mm_agent.utils import now_millis
 
@@ -12,6 +13,7 @@ class ControlPlane:
         self.url = url
         self.session = requests.Session()
         self.session.headers["Authorization"] = f"Bearer {token}"
+        self.session.headers["User-Agent"] = f"forgd-mm-agent/{__version__}"
 
     def check_in(self, version: str, config_hash: str, image_digest: str | None) -> None:
         self._post(
@@ -31,12 +33,14 @@ class ControlPlane:
             raise ControlError(f"jobs: expected a list under 'jobs', got {type(items).__name__}")
         return [_job(item) for item in items]
 
-    def upload_url(self, job: Job, name: str) -> str:
-        body = self._post("/upload_url", {**job_wire(job), "name": name})
-        url = body.get("url")
-        if not isinstance(url, str) or not url:
-            raise ControlError("upload_url: response has no 'url'")
-        return url
+    def upload_urls(self, job: Job) -> dict[str, str]:
+        body = self._post("/upload_urls", job_wire(job))
+        urls = body.get("urls")
+        if not isinstance(urls, dict) or not all(
+            isinstance(urls.get(name), str) and urls[name] for name in LANDING_NAMES
+        ):
+            raise ControlError(f"upload_urls: response needs a url for each of {sorted(LANDING_NAMES)}")
+        return urls
 
     def receipt(self, payload: dict[str, Any]) -> None:
         self._post("/receipt", payload)
@@ -69,14 +73,16 @@ def _job(item: Any) -> Job:
     if not isinstance(item, dict):
         raise ControlError(f"jobs: expected an object, got {type(item).__name__}")
     try:
-        start, end, pair, venue = item["from"], item["to"], item["pair"], item["venue"]
+        start, end, asset, venue, quote = item["from"], item["to"], item["asset"], item["venue"], item["quote"]
     except KeyError as e:
         raise ControlError(f"jobs: job is missing {e}") from e
     if not _millis(start) or not _millis(end) or start >= end:
         raise ControlError(f"jobs: from/to must be epoch ms with 0 <= from < to, got {start!r}, {end!r}")
-    if not isinstance(pair, str) or not isinstance(venue, str):
-        raise ControlError("jobs: pair and venue must be strings")
-    return Job(start=start, end=end, pair=pair, venue=venue)
+    if not isinstance(asset, str):
+        raise ControlError("jobs: asset must be a string")
+    if not isinstance(venue, str | None) or not isinstance(quote, str | None):
+        raise ControlError("jobs: venue and quote must be strings or null")
+    return Job(start=start, end=end, asset=asset, venue=venue, quote=quote)
 
 
 def _millis(value: Any) -> bool:
@@ -84,4 +90,4 @@ def _millis(value: Any) -> bool:
 
 
 def job_wire(job: Job) -> dict[str, Any]:
-    return {"from": job.start, "to": job.end, "pair": job.pair, "venue": job.venue}
+    return {"from": job.start, "to": job.end, "asset": job.asset, "venue": job.venue, "quote": job.quote}

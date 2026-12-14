@@ -1,0 +1,26 @@
+mm: alpha
+control:
+  url: https://mmcp.forgd.com
+source:                         # default source; used by any table without its own source block
+  kind: postgres
+  dsn: postgresql://readonly@oms-db/oms
+  timezone: UTC
+aliases:
+  assets: {ETH: ETH, BTC: XBT}
+  venues: {binance: BINANCE_SPOT, okx: OKX}
+  pairs: {ETH/USDT: ETHUSDT, BTC/USDT: BTCUSDT}
+orders:                         # no source block, so orders come from the default source above
+  query: |
+    select order_id, venue, symbol, side, price, orig_qty, created_at, closed_at
+    from orders
+    where base_asset = :asset
+      and created_at < :to
+      and (closed_at is null or closed_at >= :from)
+  map: {id: order_id, venue: venue, pair: symbol, side: side, price: price, qty: orig_qty, placed: created_at, ended: closed_at}
+fills:
+  source:                       # replaces the default for fills only; kind, dsn and timezone are all its own
+    kind: files
+    dsn: /exports
+    timezone: Europe/London
+  query: fills/*/{asset}-*/{from}.csv
+  map: {venue: venue, pair: pair, order: order_id, ts: filled_at, price: price, qty: qty, side: side}

@@ -6,32 +6,41 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from mm_agent.constants import BUY_SIDES, DECIMAL_PATTERN, EPOCH_MILLIS_BELOW, EPOCH_SECONDS_BELOW, SELL_SIDES
-from mm_agent.types import Aliases, Asset, Config, Fill, Job, NormaliseError, Order, Table
+from mm_agent.types import Aliases, Config, Fill, Job, NormaliseError, Order, Resolved, Table
 
 
-def resolve(aliases: Aliases, job: Job) -> Asset:
-    if job.venue not in aliases.venues:
-        raise NormaliseError(f"no alias for venue {job.venue!r}")
-    if job.pair not in aliases.pairs:
-        raise NormaliseError(f"no alias for pair {job.pair!r}")
-    return Asset(pair=aliases.pairs[job.pair], venue=aliases.venues[job.venue])
+def resolve(aliases: Aliases, job: Job) -> Resolved:
+    return Resolved(
+        asset=_alias(aliases.assets, "asset", job.asset),
+        venue=None if job.venue is None else _alias(aliases.venues, "venue", job.venue),
+        pairs=None if job.quote is None else _alias(aliases.pairs, "pair", f"{job.asset}/{job.quote}"),
+    )
+
+
+def _alias[T](names: dict[str, T], kind: str, name: str) -> T:
+    if name not in names:
+        raise NormaliseError(f"no alias for {kind} {name!r}")
+    return names[name]
 
 
 class Normaliser:
     def __init__(self, config: Config) -> None:
         self.orders = config.orders
         self.fills = config.fills
-        self.zone = ZoneInfo(config.source.timezone)
+        self.order_zone = ZoneInfo(config.orders.source.timezone)
+        self.fill_zone = ZoneInfo(config.fills.source.timezone)
 
     def order(self, row: dict[str, Any]) -> Order:
         pick = _picker(row, self.orders, "orders")
         return Order(
             id=_text(*pick("id")),
+            venue=_text(*pick("venue")),
+            pair=_text(*pick("pair")),
             side=_side(*pick("side")),
             price=_decimal(*pick("price")),
             qty=_decimal(*pick("qty")),
-            placed=_millis(*pick("placed"), self.zone),
-            ended=_optional_millis(*pick("ended"), self.zone),
+            placed=_millis(*pick("placed"), self.order_zone),
+            ended=_optional_millis(*pick("ended"), self.order_zone),
             filled=_optional_decimal(*pick("filled")),
             remaining=_optional_decimal(*pick("remaining")),
         )
@@ -39,8 +48,10 @@ class Normaliser:
     def fill(self, row: dict[str, Any]) -> Fill:
         pick = _picker(row, self.fills, "fills")
         return Fill(
+            venue=_text(*pick("venue")),
+            pair=_text(*pick("pair")),
             order=_text(*pick("order")),
-            ts=_millis(*pick("ts"), self.zone),
+            ts=_millis(*pick("ts"), self.fill_zone),
             price=_decimal(*pick("price")),
             qty=_decimal(*pick("qty")),
             side=_side(*pick("side")),

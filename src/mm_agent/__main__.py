@@ -4,8 +4,9 @@ import logging
 import os
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -28,15 +29,18 @@ from mm_agent.landing import Landed, Writer, put
 from mm_agent.normalise import Normaliser, resolve
 from mm_agent.receipts import JobReceipt, RunError, RunReceipt
 from mm_agent.types import (
-    Asset,
     Config,
     ConfigError,
     ControlError,
+    Fill,
     Job,
+    Order,
+    Resolved,
     SourceKind,
+    Table,
 )
 from mm_agent.utils import now_millis
-from mm_agent.window import holds_fill, holds_order
+from mm_agent.window import holds_fill, holds_order, in_target
 
 log = logging.getLogger("mm_agent")
 
@@ -177,14 +181,19 @@ def summarise(
 
 
 def process(cfg: Config, control: ControlPlane, job: Job) -> str | None:
-    receipt = land(cfg, job, lambda file: put(control.upload_url(job, file.name), file))
+    urls: dict[str, str] = {}
+
+    def deliver(file: Landed) -> None:
+        if not urls:
+            urls.update(control.upload_urls(job))
+        put(urls[file.name], file)
+
+    receipt = land(cfg, job, deliver)
     if receipt.error:
-        log.error("job %s %s [%d, %d): %s", job.pair, job.venue, job.start, job.end, receipt.error)
+        log.error("job %s [%d, %d): %s", job.label, job.start, job.end, receipt.error)
     else:
         rows = sum(f.rows for f in receipt.files if f.name.endswith(MAPPED_SUFFIX))
-        log.info(
-            "job %s %s [%d, %d): %d rows in %d ms", job.pair, job.venue, job.start, job.end, rows, receipt.query_ms
-        )
+        log.info("job %s [%d, %d): %d rows in %d ms", job.label, job.start, job.end, rows, receipt.query_ms)
     try:
         control.receipt(receipt.wire())
     except ControlError as e:
@@ -194,12 +203,12 @@ def process(cfg: Config, control: ControlPlane, job: Job) -> str | None:
 
 @dataclass
 class Progress:
-    asset: Asset | None = None
+    resolved: Resolved | None = None
     files: list[Landed] = field(default_factory=list)
     query_ms: int = 0
 
     def receipt(self, job: Job, error: str | None = None) -> JobReceipt:
-        return JobReceipt(job, self.asset, tuple(self.files), self.query_ms, error=error)
+        return JobReceipt(job, self.resolved, tuple(self.files), self.query_ms, error=error)
 
 
 def land(cfg: Config, job: Job, deliver: Callable[[Landed], None]) -> JobReceipt:
@@ -209,17 +218,17 @@ def land(cfg: Config, job: Job, deliver: Callable[[Landed], None]) -> JobReceipt
     except Exception as e:
         if isinstance(e, JOB_ERRORS):
             return progress.receipt(job, str(e))
-        log.exception("job %s %s [%d, %d) crashed", job.pair, job.venue, job.start, job.end)
+        log.exception("job %s [%d, %d) crashed", job.label, job.start, job.end)
         return progress.receipt(job, f"{type(e).__name__}: {e}")
     return progress.receipt(job)
 
 
 def _land(cfg: Config, job: Job, deliver: Callable[[Landed], None], progress: Progress) -> None:
-    progress.asset = resolve(cfg.aliases, job)
+    progress.resolved = resolve(cfg.aliases, job)
     clock = time.monotonic()
     with TemporaryDirectory() as directory:
         try:
-            spooled = fetch(cfg, job, progress.asset, Path(directory))
+            spooled = fetch(cfg, job, progress.resolved, Path(directory))
         finally:
             progress.query_ms = _elapsed_ms(clock)
         for file in spooled:
@@ -227,21 +236,48 @@ def _land(cfg: Config, job: Job, deliver: Callable[[Landed], None], progress: Pr
             progress.files.append(file)
 
 
-def fetch(cfg: Config, job: Job, asset: Asset, directory: Path) -> tuple[Landed, ...]:
+def fetch(cfg: Config, job: Job, resolved: Resolved, directory: Path) -> tuple[Landed, ...]:
     normaliser = Normaliser(cfg)
-    if cfg.source.kind is SourceKind.FILES:
-        orders = files.rows(cfg.source, cfg.orders, job, asset)
-        fills = files.rows(cfg.source, cfg.fills, job, asset)
-        return (
-            *spool(directory, "orders", orders, normaliser.order, lambda order: holds_order(job, order)),
-            *spool(directory, "fills", fills, normaliser.fill, lambda fill: holds_fill(job, fill)),
-        )
-    orders = sql.rows(cfg.source, cfg.orders, job, asset)
-    fills = sql.rows(cfg.source, cfg.fills, job, asset)
-    return (
-        *spool(directory, "orders", orders, normaliser.order, _every),
-        *spool(directory, "fills", fills, normaliser.fill, _every),
+    orders = spool(
+        directory,
+        "orders",
+        _rows(cfg.orders, job, resolved),
+        normaliser.order,
+        _keeper(cfg.orders, job, resolved, holds_order),
     )
+    fills = spool(
+        directory,
+        "fills",
+        _rows(cfg.fills, job, resolved),
+        _numbered(normaliser.fill),
+        _keeper(cfg.fills, job, resolved, holds_fill),
+    )
+    return (*orders, *fills)
+
+
+def _numbered(normalise: Callable[[dict[str, Any]], Fill]) -> Callable[[dict[str, Any]], Fill]:
+    seen: Counter[str] = Counter()
+
+    def number(row: dict[str, Any]) -> Fill:
+        fill = normalise(row)
+        seen[fill.id] += 1
+        return fill if seen[fill.id] == 1 else replace(fill, n=seen[fill.id])
+
+    return number
+
+
+def _rows(table: Table, job: Job, resolved: Resolved) -> Iterator[dict[str, Any]]:
+    if table.source.kind is SourceKind.FILES:
+        return files.rows(table.source, table, job, resolved)
+    return sql.rows(table.source, table, job, resolved)
+
+
+def _keeper[T: (Order, Fill)](
+    table: Table, job: Job, resolved: Resolved, holds: Callable[[Job, T], bool]
+) -> Callable[[T], bool]:
+    if table.source.kind is SourceKind.FILES:
+        return lambda record: holds(job, record) and in_target(resolved, record)
+    return lambda record: in_target(resolved, record)
 
 
 def spool[T](
@@ -258,10 +294,6 @@ def spool[T](
                 raw.write(row)
                 mapped.write(record)
     return raw.close(), mapped.close()
-
-
-def _every(record: object) -> bool:
-    return True
 
 
 def _elapsed_ms(clock: float) -> int:

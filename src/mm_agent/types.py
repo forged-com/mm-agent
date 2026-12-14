@@ -1,6 +1,6 @@
 import hashlib
 import json
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from enum import StrEnum
 
 
@@ -35,6 +35,8 @@ class SourceKind(StrEnum):
 @dataclass(frozen=True)
 class Order:
     id: str
+    venue: str
+    pair: str
     side: str
     price: str
     qty: str
@@ -47,14 +49,18 @@ class Order:
 @dataclass(frozen=True)
 class Fill:
     id: str = field(init=False)
+    venue: str
+    pair: str
     order: str
     ts: int
     price: str
     qty: str
     side: str
+    n: InitVar[int] = 1
 
-    def __post_init__(self) -> None:
-        content = json.dumps([self.order, self.ts, self.price, self.qty, self.side], separators=(",", ":"))
+    def __post_init__(self, n: int) -> None:
+        parts = [self.venue, self.pair, self.order, self.ts, self.price, self.qty, self.side]
+        content = json.dumps(parts if n == 1 else [*parts, n], separators=(",", ":"))
         object.__setattr__(self, "id", hashlib.sha256(content.encode()).hexdigest())
 
 
@@ -62,14 +68,20 @@ class Fill:
 class Job:
     start: int
     end: int
-    pair: str
-    venue: str
+    asset: str
+    venue: str | None = None
+    quote: str | None = None
+
+    @property
+    def label(self) -> str:
+        return f"{self.asset} {self.venue or 'all'}/{self.quote or 'all'}"
 
 
 @dataclass(frozen=True)
-class Asset:
-    pair: str
-    venue: str
+class Resolved:
+    asset: str
+    venue: str | None = None
+    pairs: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -86,12 +98,14 @@ class Source:
 
 @dataclass(frozen=True)
 class Aliases:
+    assets: dict[str, str]
     venues: dict[str, str]
-    pairs: dict[str, str]
+    pairs: dict[str, tuple[str, ...]]
 
 
 @dataclass(frozen=True)
 class Table:
+    source: Source
     query: str
     map: dict[str, str]
 
@@ -100,7 +114,6 @@ class Table:
 class Config:
     mm: str
     control: Control
-    source: Source
     aliases: Aliases
     orders: Table
     fills: Table
