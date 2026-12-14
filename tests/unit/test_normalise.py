@@ -1,4 +1,5 @@
 import hashlib
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -132,6 +133,17 @@ def test_fill_id_is_the_sha256_of_the_mapped_row(normaliser: Normaliser) -> None
     assert fill.id != normaliser.fill({**FILL_ROW, "qty": 2}).id
     assert fill.id != normaliser.fill({**FILL_ROW, "venue": "OKX"}).id
     assert fill.id != normaliser.fill({**FILL_ROW, "symbol": "ETHUSDC"}).id
+
+
+def test_fill_occurrence_joins_the_id_after_the_first(normaliser: Normaliser) -> None:
+    fill = normaliser.fill(FILL_ROW)
+    second = replace(fill, n=2)
+    assert replace(fill, n=1).id == fill.id
+    assert (
+        second.id
+        == hashlib.sha256(b'["BINANCE_SPOT","ETHUSDT","42",1792238401000,"1850.5","1","sell",2]').hexdigest()
+    )
+    assert "n" not in asdict(second)
 
 
 def test_extra_columns_ignored(normaliser: Normaliser) -> None:

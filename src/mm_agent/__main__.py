@@ -4,8 +4,9 @@ import logging
 import os
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -248,10 +249,21 @@ def fetch(cfg: Config, job: Job, resolved: Resolved, directory: Path) -> tuple[L
         directory,
         "fills",
         _rows(cfg.fills, job, resolved),
-        normaliser.fill,
+        _numbered(normaliser.fill),
         _keeper(cfg.fills, job, resolved, holds_fill),
     )
     return (*orders, *fills)
+
+
+def _numbered(normalise: Callable[[dict[str, Any]], Fill]) -> Callable[[dict[str, Any]], Fill]:
+    seen: Counter[str] = Counter()
+
+    def number(row: dict[str, Any]) -> Fill:
+        fill = normalise(row)
+        seen[fill.id] += 1
+        return fill if seen[fill.id] == 1 else replace(fill, n=seen[fill.id])
+
+    return number
 
 
 def _rows(table: Table, job: Job, resolved: Resolved) -> Iterator[dict[str, Any]]:

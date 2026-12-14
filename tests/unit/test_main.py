@@ -3,6 +3,7 @@ import hashlib
 import json
 import logging
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ from mm_agent.constants import LANDING_NAMES, TICK_SECONDS, TOKEN_ENV
 from mm_agent.control import ControlPlane, job_wire
 from mm_agent.landing import Landed
 from mm_agent.normalise import resolve
-from mm_agent.types import Config, ConfigError, ControlError, Job, LandingError, Resolved
+from mm_agent.types import Config, ConfigError, ControlError, Fill, Job, LandingError, Resolved
 from tests.conftest import Call, StubControlPlane
 
 NOON = 1_792_238_400_000
@@ -347,6 +348,28 @@ def test_fetch_mixes_sql_orders_with_files_fills(stub: StubControlPlane, tmp_pat
         "fills.raw": 1,
         "fills.mapped": 1,
     }
+
+
+def test_fetch_numbers_identical_fills_in_one_pull(tmp_path: Path) -> None:
+    (tmp_path / "orders.csv").write_text(
+        "order_id,venue,symbol,side,price,qty,placed,ended\no1,BINANCE_SPOT,ETHUSDT,buy,1,1,2026-10-17T12:00:00Z,\n"
+    )
+    (tmp_path / "fills.csv").write_text(
+        "order_id,venue,symbol,ts,price,qty,side\n"
+        + "o1,BINANCE_SPOT,ETHUSDT,2026-10-17T12:10:00Z,1,1,buy\n" * 3
+        + "o1,BINANCE_SPOT,ETHUSDT,2026-10-17T12:20:00Z,1,1,buy\n"
+    )
+    cfg = parse(FILES_YAML.format(root=tmp_path))
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    first = mapped_ids(fetch(cfg, JOB, RESOLVED, tmp_path / "a"), "fills.mapped", "id")
+    again = mapped_ids(fetch(cfg, JOB, RESOLVED, tmp_path / "b"), "fills.mapped", "id")
+    fill = Fill(
+        venue="BINANCE_SPOT", pair="ETHUSDT", order="o1", ts=NOON + 600_000, price="1", qty="1", side="buy"
+    )
+    assert len(set(first)) == 4
+    assert first == again
+    assert first[:3] == [fill.id, replace(fill, n=2).id, replace(fill, n=3).id]
 
 
 MARKETS = [
